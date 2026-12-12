@@ -121,7 +121,7 @@ export async function loadCar(id, { bloom, skyline, wet, roadLight, carPos, head
   )
   body.add(led)
   const glow = []
-  function flare(x, y, z, w, h, color, power) {
+  function flare(x, y, z, w, h, color, power, parent = body) {
     const lamp = new T.Sprite(
       new T.SpriteMaterial({
         map: bloom.value,
@@ -135,7 +135,7 @@ export async function loadCar(id, { bloom, skyline, wet, roadLight, carPos, head
     )
     lamp.position.set(x, y - spec.height / 2, z)
     lamp.scale.set(w, h, 1)
-    body.add(lamp)
+    parent.add(lamp)
     return lamp
   }
   const rear = { i9: 2.588, l9: 2.61, l7: 2.49 }[id]
@@ -147,7 +147,58 @@ export async function loadCar(id, { bloom, skyline, wet, roadLight, carPos, head
   for (const side of [-1, 1]) {
     flare(0.78 * side, 0.69, -spec.size / 2 + 0.14, 1.7, 1.1, 0xbdeaff, 0.76)
   }
+  // 压缩车模没有导出隐藏的智驾灯，沿各车型的灯罩表面补齐。
+  const signals = new T.Group()
+  body.add(signals)
+  const cyan = new T.MeshBasicMaterial({
+    name: 'NOA',
+    vertexColors: true,
+    transparent: true,
+    side: T.DoubleSide,
+    forceSinglePass: true,
+  })
+  function signal(...points) {
+    const path = new T.CatmullRomCurve3(points.map(([x, y, z]) => new T.Vector3(x, y, z)))
+    const lens = new T.PlaneGeometry(1, 0.03, 8, 2)
+    const { position, uv } = lens.attributes
+    const colors = []
+    for (let i = 0; i < position.count; i++) {
+      const { x, y, z } = path.getPoint(uv.getX(i))
+      const dy = position.getY(i)
+      position.setXYZ(i, x, y + dy, z)
+      if (dy === 0) colors.push(0.065, 2.4, 5.1)
+      else colors.push(0, 0.29, 2.8)
+    }
+    lens.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+    const light = new T.Mesh(lens, cyan)
+    // 先叠加刹车灯和近光灯的光晕，避免把相邻的青蓝灯芯冲成白色。
+    light.renderOrder = 1
+    signals.add(light)
+    const { x, y, z } = path.getPoint(0.5)
+    flare(x, y + spec.height / 2, z, 0.55, 0.28, 0x00deff, 1, signals)
+  }
+  if (id === 'i9') signal([-0.079, 0.173, 2.571], [0, 0.173, 2.573], [0.079, 0.173, 2.571])
+  if (id === 'l9') signal([-0.123, 0.201, 2.58], [0, 0.201, 2.585], [0.123, 0.201, 2.58])
+  for (const s of [-1, 1]) {
+    if (id === 'i9') {
+      signal([s * 0.719, -0.348, -2.477], [s * 0.789, -0.342, -2.433], [s * 0.85, -0.337, -2.383])
+      signal(
+        [s * 1.092, 0.279, -0.961],
+        [s * 1.125, 0.284, -0.925],
+        [s * 1.132, 0.288, -0.889],
+        [s * 1.122, 0.294, -0.847]
+      )
+    } else if (id === 'l7') {
+      signal([s * 0.037, 0.221, 2.47], [s * 0.13, 0.221, 2.467])
+      signal([s * 0.75, -0.244, -2.333], [s * 0.811, -0.241, -2.295], [s * 0.872, -0.237, -2.256])
+      signal([s * 0.842, 0.122, -2.073], [s * 0.868, 0.132, -2.005], [s * 0.889, 0.141, -1.928])
+    } else {
+      signal([s * 0.75, -0.236, -2.424], [s * 0.811, -0.232, -2.386], [s * 0.872, -0.229, -2.346])
+      signal([s * 0.845, 0.118, -2.19], [s * 0.872, 0.128, -2.133], [s * 0.896, 0.137, -2.051])
+    }
+  }
   function update(p) {
+    signals.visible = p.noa
     for (const wheel of wheels) {
       if (wheel.front) wheel.hub.rotation.y = -p.steer
       wheel.rotor.rotation.x = -p.wheel

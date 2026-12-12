@@ -180,6 +180,7 @@ function closePanel() {
 }
 function garage() {
   p = spawn()
+  if (view === 3) view = 0
   setMode('garage')
   orbit = 0
   choices()
@@ -193,7 +194,7 @@ function recover() {
   message('重置车身  +3 秒')
 }
 function camera() {
-  view = (view + 1) % 3
+  view = (view + 1) % (p.noa ? 4 : 3)
   if (!p.noa) message(['跟车视角', '低机位', '引擎盖视角'][view])
 }
 async function select(next) {

@@ -250,6 +250,14 @@ export async function createScene(canvas) {
       )
       camera.position.copy(goal)
       yaw = p.yaw
+    } else if (view === 3) {
+      camera.clearViewOffset()
+      const pan = Math.cos(p.elapsed * 0.22) * (portrait ? 1.9 : 3.2)
+      const distance = portrait ? 3 + 3.15 / camera.aspect : 7.15
+      camera.position.set(pan, 1.27, -distance).applyQuaternion(car.rig.quaternion).add(pos)
+      look.copy(pos).y = 0.92
+      camera.fov = portrait ? 48 : 34
+      yaw = p.yaw
     } else {
       camera.clearViewOffset()
       if (previousCar !== p) yaw = p.yaw
