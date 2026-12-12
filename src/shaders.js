@@ -14,10 +14,11 @@ void main(){
   vec3 r=normalize(dir);
   float u=atan(r.x,-r.z)/6.283185+.50;
   float y=asin(clamp(r.y,-1.,1.));
-  vec2 cityUV=vec2(u+.006, (y+.024)*.967+.025);
+  float farBank=1.-smoothstep(.20,.39,u)+smoothstep(.75,.92,u);
+  float elevation=y*(1.+1.65*farBank);
+  vec2 cityUV=vec2(u+.006,elevation*.967+.048);
   vec3 city=texture2D(skyline,cityUV).rgb;
   float skylineWeight=smoothstep(.30,.43,cityUV.x)*(1.-smoothstep(.75,.84,cityUV.x));
-  float farBank=1.-smoothstep(.21,.43,cityUV.x)+smoothstep(.79,.97,cityUV.x);
   vec3 cloud=texture2D(storms,vec2(u-.1+time*.00045,clamp(y*.73+.07,0.,1.))).rgb;
   float density=smoothstep(.44,.97,cloud.r);
   vec3 sky=mix(vec3(.008,.018,.045),vec3(.086,.167,.292),density)*(.28+.72*exp(-y*3.));
@@ -26,16 +27,18 @@ void main(){
   float windows=smoothstep(.42,.87,max(city.r,city.b))*smoothstep(.36,.72,max(city.g,city.r));
   vec3 buildings=pow(city,vec3(3.25,2.95,2.50))*vec3(.34,.39,.62);
   buildings+=pow(city,vec3(4.))*windows*1.21;
-  buildings=mix(buildings*vec3(.084,.132,.3),buildings,skylineWeight);
-  float mask=clamp((city.g-.42)*3.+.8*windows+(1.-smoothstep(.04,.12,city.r)),0.,1.)*(1.-smoothstep(.27,.42,y));
-  vec3 col=mix(sky,buildings,mix(1.-smoothstep(.01,.185,y),1.,mask)*(.82+.18*skylineWeight));
-  col=mix(col,sky,farBank*smoothstep(.035,.22,y)*.9);
+  buildings=mix(buildings*vec3(.21,.15,.23),buildings,skylineWeight);
+  float mask=clamp((city.g-.42)*3.+.8*windows+(1.-smoothstep(.04,.12,city.r)),0.,1.)*(1.-smoothstep(.27,.42,elevation));
+  vec3 col=mix(sky,buildings,mix(1.-smoothstep(.01,.185,elevation),1.,mask)*(.74+.26*skylineWeight));
+  col+=vec3(.088,.036,.023)*farBank*exp(-abs(y)*10.);
   col=mix(col,vec3(.04,.086,.15),.27*exp(-abs(y)*3.));
   if(y<-.018){
     float depth=-.04/y;
-    float ripple=texture2D(storms,vec2(u*14.,fract(depth*2.+time*.056))).r;
-    vec3 river=texture2D(skyline,vec2(cityUV.x+.005*(ripple-.55),.04-y*.94)).rgb;
-    river=pow(river,vec3(3.8))*vec3(.26,.36,.58)*max(.06,ripple*1.8-.69);
+    float ripple=texture2D(storms,vec2(u*24.+time*.04,fract(depth*4.+time*.07))).r-.55;
+    vec2 mirror=vec2(cityUV.x+.009*ripple,.048-(y+.018)*(1.+1.65*farBank)+ripple*.09);
+    vec3 river=texture2D(skyline,mirror).rgb;
+    river=pow(river,vec3(3.8))*vec3(.34,.42,.66)*max(.06,ripple*2.+.4);
+    river*=mix(vec3(1.),vec3(.41,.28,.25)*exp(y*7.),farBank);
     col=mix(col,river+vec3(.008,.018,.032),smoothstep(.018,.029,-y));
   }
   gl_FragColor=vec4(col,1.);
@@ -52,6 +55,7 @@ export const roadFragment = `
 uniform sampler2D reflected, asphalt;
 uniform float time, wet, brake, flash, carLength;
 uniform vec2 tunnel, screen, carPos, heading;
+uniform vec4 guide;
 varying vec2 path;
 varying vec3 pos;
 float stripe(float d,float width){
@@ -71,17 +75,19 @@ void main(){
  float water=smoothstep(-.16,.27,m+.115*wet-.19*roof);
  vec2 noise=(a.rg-.5)*.59+(b.rg-.5)*.3+(c.rg-.5)*.23;
  vec2 waves=texture2D(asphalt,path*.46+vec2(time*.009,0.)).rg-.5;
- vec2 perturb=(noise*(1.55-.9*water)+waves*.18*wet)*vec2(.057,.278);
+ vec2 perturb=(noise*(1.2-.84*water)+waves*.18*wet)*vec2(.039,.19);
  float fresnel=pow(1.-clamp(ray.y/dist,0.,1.),3.);
  vec2 suv=vec2(uv.x,1.-uv.y)+perturb;
- vec2 blur=vec2(.001,.002+.011*(1.-water));
+ vec2 blur=vec2(.0007,.002+.009*(1.-water));
  vec3 mirror=texture2D(reflected,suv).rgb*.31;
  mirror+=.22*(texture2D(reflected,suv+blur).rgb+texture2D(reflected,suv-blur).rgb);
  mirror+=.125*(texture2D(reflected,suv+blur*2.6).rgb+texture2D(reflected,suv-blur*2.6).rgb);
  float x=abs(path.x);
  float outside=stripe(x-6.66,.084);
- float dash=stripe(x-2.24,.075)*(1.-smoothstep(3.2,3.32,mod(path.y+1.35,9.)));
- float grid=step(.5,fract(path.x*.95+.5*floor(path.y*1.9)))*step(path.y,1.58);
+ float dash=stripe(x-2.24,.075)*stripe(mod(path.y+4.22,9.)-4.5,1.63);
+ float tileX=stripe(fract(path.x*.95)-.5,.25);
+ float tileY=stripe(fract(path.y*.95+.25)-.5,.25);
+ float grid=mix(tileX,1.-tileX,tileY)*stripe(path.y-.79,.79);
  float lines=max(max(outside,dash),grid);
  float dirt=clamp(.81+m*1.8,.12,1.);
  vec3 base=vec3(.012,.018,.027)*max(.12,1.+m*3.+noise.x*1.6);
@@ -105,6 +111,19 @@ void main(){
  col+=vec3(.33,.0015,.004)*tail*(.52+brake*1.15)*dirt;
  col*=ao;
  col=mix(col,mix(vec3(.03,.068,.116),vec3(.03,.032,.05),roof),1.-exp(-dist*dist*.000052));
+ if(guide.x>=0.){
+   float ahead=mod(path.y-guide.x,guide.w);
+   float offset=(guide.y+guide.z*ahead)*(1.-smoothstep(0.,19.,ahead));
+   float side=abs(path.x-offset);
+   float fade=smoothstep(carLength*.5,carLength*.5+1.3,ahead)*(1.-smoothstep(45.,96.,ahead));
+   float ribbon=stripe(side,.86);
+   float edge=stripe(side-.83,.038);
+   float pulse=mod(ahead-time*4.+side*1.36,13.)-6.5;
+   float arrow=stripe(pulse,.23)*stripe(side,.53)*(1.-smoothstep(18.,40.,ahead));
+   vec3 blue=vec3(.001,.13,1.)*(ribbon*.58+.28*exp(-side*side*.72));
+   blue+=vec3(.03,.69,1.85)*(edge+.78*arrow);
+   col=col*(1.-.52*ribbon*fade)+blue*fade*(.86+.14*dirt);
+ }
  gl_FragColor=vec4(col,1.);
 }`
 
@@ -135,6 +154,13 @@ vec3 drops(vec2 uv,float scale,float phase){
  float alpha=1.-smoothstep(s*.55,s+.0035,length(f));
  return vec3(f*alpha,alpha)*step(.62,n);
 }
+float luma(vec2 uv){
+ float l=dot(texture2D(image,uv).rgb,vec3(.25,.65,.1));
+ return l/(l+.18);
+}
+vec3 tone(vec3 c){
+ return c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);
+}
 void main(){
  vec2 centered=vUv-.5;
  float edge=dot(centered,centered);
@@ -142,15 +168,27 @@ void main(){
  rain*=wet*smoothstep(.012,.33,edge);
  vec2 uv=vUv+rain.xy*.44;
  vec3 col=texture2D(image,uv).rgb;
- float f=clamp(speed*speed*edge*.11+shake*.009,0.,.041);
+ float f=clamp(speed*speed*smoothstep(.066,.4,edge)*.027+shake*.009,0.,.031);
  vec3 smear=texture2D(image,uv-centered*f).rgb+texture2D(image,uv-centered*f*.5).rgb;
  col=mix(col,smear*.5,min(.65,30.*f));
- col+=texture2D(soft,uv,-.5).rgb*.31+texture2D(soft,uv,1.6).rgb*.35;
- col+=vec3(.045,.07,.10)*rain.z*(.55+rain.y*13.);
- col*=1.18-.94*edge;
- col=col*(2.51*col+.03)/(col*(2.43*col+.59)+.14);
+ vec3 glow=texture2D(soft,uv,-.5).rgb*.31+texture2D(soft,uv,1.6).rgb*.35;
+ glow+=vec3(.045,.07,.10)*rain.z*(.55+rain.y*13.);
+ float gain=1.18-.94*edge;
+ col=tone((col+glow)*gain);
+ // 沿高反差边缘插值，先压缩高光，避免灯带的亮像素盖住相邻暗部。
+ vec2 px=.75/resolution;
+ float a=luma(uv-px),b=luma(uv+vec2(px.x,-px.y));
+ float c=luma(uv+vec2(-px.x,px.y)),d=luma(uv+px);
+ vec2 tangent=vec2(a+b-c-d,b+d-a-c);
+ float contrast=max(abs(tangent.x),abs(tangent.y));
+ if(contrast>.24){
+   vec2 delta=tangent*px/contrast;
+   vec3 left=tone((textureLod(image,uv-delta,0.).rgb+glow)*gain);
+   vec3 right=tone((textureLod(image,uv+delta,0.).rgb+glow)*gain);
+   col=mix(col,(left+right)*.5,smoothstep(.24,.9,contrast)*.52);
+ }
  col=pow(max(vec3(0.),col),vec3(.48,.465,.45));
- col+=.017*(hash(gl_FragCoord.xy+fract(time))-.5);
+ col+=.009*(hash(gl_FragCoord.xy+fract(time))-.5);
  gl_FragColor=vec4(col,1.);
 }`
 export const brightFragment = `

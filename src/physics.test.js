@@ -38,6 +38,29 @@ for (const car of Object.values(cars)) {
     expect(p.finished).toBe(true)
     expect(p.penalty).toBe(0)
   })
+  for (const rain of weather) {
+    test(car.name + ' ' + rain.name + ' NOA 自动起步、减速过弯并连续巡航两圈', () => {
+      const p = spawn(0, true)
+      let laps = 0,
+        offset = 0,
+        maxSpeed = 0,
+        minSpeed = Infinity
+      for (let i = 0; i < 450 / step && laps < 2; i++) {
+        const previous = p.s
+        drive(p, car, rain)
+        if (previous > length - 1 && p.s < 1) laps++
+        offset = Math.max(offset, Math.abs(p.d))
+        maxSpeed = Math.max(maxSpeed, p.v)
+        if (p.elapsed > 20) minSpeed = Math.min(minSpeed, p.v)
+      }
+      expect(laps).toBe(2)
+      expect(p.finished).toBe(false)
+      expect(p.penalty).toBe(0)
+      expect(offset).toBeLessThan(1)
+      expect(minSpeed).toBeGreaterThan(10)
+      expect(maxSpeed - minSpeed).toBeGreaterThan(5)
+    })
+  }
 }
 test('碰撞后回到护栏内并罚时，手刹能停车', () => {
   const p = spawn(100)

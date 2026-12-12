@@ -2,6 +2,7 @@ import { createScene } from './scene'
 import { cars, drive, spawn, step, weather } from './physics'
 import { angle, clamp, frame, gates, length, cover } from './track'
 import { sound, noise } from './sound'
+import { inclination, steering } from './tilt'
 
 const $ = (id) => document.getElementById(id)
 const canvas = $('world'),
@@ -47,6 +48,62 @@ function message(msg, duration = 1.6) {
   $('notice').textContent = msg
   until = t + duration
 }
+const tilt = $('tilt')
+let tiltEnabled = false,
+  tiltSteer = 0,
+  rotation,
+  center,
+  sensorTimeout
+function orient({ beta, gamma }) {
+  if (!Number.isFinite(beta) || !Number.isFinite(gamma)) return
+  const screenAngle = screen.orientation?.angle ?? window.orientation ?? 0
+  const roll = inclination(beta, gamma, screenAngle)
+  if (screenAngle !== rotation) {
+    clearTimeout(sensorTimeout)
+    rotation = screenAngle
+    center = roll
+    message('体感已校准 · 左右倾斜转向', 2.4)
+  }
+  tiltSteer = steering(roll - center)
+  tilt.querySelector('svg').style.transform = 'rotate(' + tiltSteer * 30 + 'deg)'
+}
+function setTilt(on) {
+  tiltEnabled = on
+  tilt.setAttribute('aria-pressed', on)
+  tiltSteer = 0
+  rotation = undefined
+  tilt.querySelector('svg').style.transform = ''
+  clearTimeout(sensorTimeout)
+  removeEventListener('deviceorientation', orient)
+  if (!on || mode !== 'drive') return
+  addEventListener('deviceorientation', orient)
+  sensorTimeout = setTimeout(() => {
+    setTilt(false)
+    message('未收到体感数据，请用方向键', 3)
+  }, 3000)
+}
+tilt.onclick = async () => {
+  if (tiltEnabled) {
+    setTilt(false)
+    message('已关闭体感转向')
+    return
+  }
+  const sensor = window.DeviceOrientationEvent
+  if (!sensor) return message('当前浏览器不支持体感转向', 3)
+  tilt.disabled = true
+  try {
+    if (sensor.requestPermission && (await sensor.requestPermission()) !== 'granted') {
+      message('未授权体感，请用方向键', 3)
+    } else if (mode === 'drive' && !p.noa) {
+      message('请保持手机居中')
+      setTilt(true)
+    }
+  } catch {
+    message('无法开启体感，请用方向键', 3)
+  } finally {
+    tilt.disabled = false
+  }
+}
 function release() {
   keys.clear()
   document.querySelectorAll('.hold').forEach((button) => button.classList.remove('hold'))
@@ -54,20 +111,23 @@ function release() {
 function setMode(next) {
   mode = next
   document.body.dataset.mode = mode
+  document.body.toggleAttribute('data-noa', p.noa)
+  if (tiltEnabled) setTilt(!p.noa && (mode === 'drive' || mode === 'pause'))
   release()
   acc = 0
   if (panel.open) panel.close()
   document.activeElement?.blur()
 }
-function start() {
+function start(noa = false) {
   if (failed) {
     location.reload()
     return
   }
   if (!ready) return
+  p = spawn(0, noa)
   setMode('drive')
-  p = spawn()
-  message(matchMedia('(pointer:coarse)').matches ? '按住加速起步' : '按 W 或 ↑ 起步', Infinity)
+  if (noa) view = 0
+  else message(matchMedia('(pointer:coarse)').matches ? '按住加速起步' : '按 W 或 ↑ 起步', Infinity)
   choices()
 }
 function buttonIcon(name, symbol, label) {
@@ -83,11 +143,11 @@ function openPanel(status) {
   $('heading').textContent = help ? '操作说明' : pause ? '暂停' : '计时完成'
   $('state').textContent = help ? 'CONTROLS' : pause ? 'PAUSED' : 'FINISH'
   $('how').hidden = !help
-  $('summary').hidden = help
-  $('again').hidden = !pause
+  $('summary').hidden = help || p.noa
+  $('again').hidden = !pause || p.noa
   $('back').hidden = help
-  $('resume').textContent = help ? '知道了' : pause ? '继续驾驶' : '再跑一圈'
-  if (!help) {
+  $('resume').textContent = help ? '知道了' : p.noa ? '继续观景' : pause ? '继续驾驶' : '再跑一圈'
+  if (!help && !p.noa) {
     const result = p.elapsed + p.penalty
     const record = !pause && (!best() || result < best())
     if (record) {
@@ -119,14 +179,14 @@ function closePanel() {
   else panel.close()
 }
 function garage() {
-  setMode('garage')
   p = spawn()
+  setMode('garage')
   orbit = 0
   choices()
 }
 function recover() {
   const { elapsed, penalty, s } = p
-  if (!elapsed) return
+  if (p.noa || !elapsed) return
   p = spawn(s)
   p.elapsed = elapsed
   p.penalty = penalty + 3
@@ -134,11 +194,11 @@ function recover() {
 }
 function camera() {
   view = (view + 1) % 3
-  message(['跟车视角', '低机位', '引擎盖视角'][view])
+  if (!p.noa) message(['跟车视角', '低机位', '引擎盖视角'][view])
 }
 async function select(next) {
   ready = false
-  $('start').disabled = true
+  $('noa').disabled = $('start').disabled = true
   $('startText').textContent = '正在加载'
   for (const button of buttons) button.disabled = true
   try {
@@ -146,10 +206,11 @@ async function select(next) {
     id = next
     choices()
     $('startText').textContent = '开始驾驶'
+    $('noa').disabled = false
     ready = true
   } catch (error) {
     console.error(error)
-    $('startText').textContent = '加载失败，点击重试'
+    $('startText').textContent = '点击重试'
     failed = true
   } finally {
     $('start').disabled = false
@@ -165,8 +226,8 @@ for (const button of document.querySelectorAll('[data-rain]'))
     level = +button.dataset.rain
     choices()
   }
-$('start').onclick = start
-$('again').onclick = start
+$('start').onclick = $('again').onclick = () => start()
+$('noa').onclick = () => start(true)
 $('assist').onclick = () => openPanel('help')
 $('pauseGame').onclick = () => openPanel('pause')
 $('resume').onclick = closePanel
@@ -266,7 +327,7 @@ addEventListener('keydown', (e) => {
   }
   if (mode !== 'drive') return
   const key = arrows[e.code] || e.code
-  if (['KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space'].includes(key)) {
+  if (!p.noa && ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space'].includes(key)) {
     e.preventDefault()
     keys.add(key)
   }
@@ -287,10 +348,13 @@ for (const button of document.querySelectorAll('[data-key]')) {
     button.classList.add('hold')
     keys.add(key)
   }
-  button.onlostpointercapture = () => {
-    keys.delete(key)
-    button.classList.remove('hold')
-  }
+  button.onpointerup =
+    button.onpointercancel =
+    button.onlostpointercapture =
+      () => {
+        keys.delete(key)
+        button.classList.remove('hold')
+      }
   button.oncontextmenu = (e) => e.preventDefault()
 }
 addEventListener('blur', () => {
@@ -310,10 +374,10 @@ function render(now) {
   if (mode === 'drive') {
     controls.gas = +keys.has('KeyW')
     controls.brake = +keys.has('KeyS')
-    controls.steer = keys.has('KeyD') - keys.has('KeyA')
+    controls.steer = keys.has('KeyD') - keys.has('KeyA') || tiltSteer
     controls.hand = keys.has('Space')
-    if (p.elapsed || controls.gas) {
-      if (!p.elapsed) message('计时开始', 1)
+    if (p.noa || p.elapsed || controls.gas) {
+      if (!p.noa && !p.elapsed) message('计时开始', 1)
       acc += dt
       while (acc >= step) {
         const before = p.penalty
@@ -322,12 +386,12 @@ function render(now) {
         acc -= step
       }
     }
-    hud()
+    if (!p.noa) hud()
     if (p.finished) openPanel('finish')
   }
   const wet = weather[level].rain
   scene.draw(p, mode, wet, view, t, dt, orbit)
-  noise(wet * (1 - cover(p.s)), p, mode === 'drive', controls.gas)
+  noise(wet * (1 - cover(p.s)), p, mode === 'drive', p.noa ? p.ax > 0 : controls.gas)
   requestAnimationFrame(render)
 }
 try {
@@ -337,7 +401,7 @@ try {
   requestAnimationFrame(render)
 } catch (error) {
   console.error(error)
-  $('startText').textContent = '请启用 WebGL 2 后重试'
+  $('startText').textContent = '请启用 WebGL 2'
   failed = true
   $('start').disabled = false
 }

@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { city, glowMap } from './city'
 import { loadCar } from './car'
-import { frame, angle, clamp, cover, tunnel } from './track'
+import { frame, angle, clamp, cover, tunnel, length } from './track'
 import { cars } from './physics'
 import { screenVertex, postFragment, brightFragment } from './shaders'
 
@@ -11,11 +11,15 @@ export async function createScene(canvas) {
   const hdr = renderer.extensions.has('EXT_color_buffer_float')
   const target = (extra = {}) =>
     new T.WebGLRenderTarget(1, 1, { type: hdr ? T.HalfFloatType : T.UnsignedByteType, ...extra })
-  const world = target({ samples: hdr && !matchMedia('(pointer:coarse)').matches ? 2 : 0 })
+  const gl = renderer.getContext()
+  const samples = gl.getInternalformatParameter(gl.RENDERBUFFER, hdr ? gl.RGBA16F : gl.RGBA8, gl.SAMPLES)
+  const depthSamples = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, gl.SAMPLES)
+  const msaa = [4, 2].find((n) => samples.includes(n) && depthSamples.includes(n)) || 0
+  const world = target({ samples: msaa, resolveDepthBuffer: false })
   const reflection = target(),
     bloom = target({ generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, depthBuffer: false })
   const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(45, 1, 0.065, 610),
+    camera = new T.PerspectiveCamera(45, 1, 0.36, 610),
     flipped = new T.PerspectiveCamera()
   const loader = new T.TextureLoader()
   const [skyline, storms, asphalt, env] = await Promise.all(
@@ -23,7 +27,7 @@ export async function createScene(canvas) {
   )
   for (const tex of [skyline, storms, asphalt]) tex.wrapS = T.RepeatWrapping
   asphalt.wrapT = T.RepeatWrapping
-  asphalt.anisotropy = 4
+  asphalt.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
   env.colorSpace = T.SRGBColorSpace
   env.mapping = T.EquirectangularReflectionMapping
   scene.environment = env
@@ -44,6 +48,8 @@ export async function createScene(canvas) {
     reflected: reflection.texture,
     resolution: new T.Vector2(),
     tunnel: new T.Vector2(...tunnel),
+    guide: new T.Vector4(),
+    roadLight: new T.Vector3(),
     screen: new T.Vector2(),
     carPos: new T.Vector2(),
     heading: new T.Vector2(),
@@ -59,9 +65,10 @@ export async function createScene(canvas) {
   scene.add(ambient, main, rim, street)
   const library = {}
   let car,
+    frozen = false,
     quality = 1
   async function select(id) {
-    if (!library[id]) library[id] = await loadCar(id, textures.bloom)
+    if (!library[id]) library[id] = await loadCar(id, u)
     if (car) scene.remove(car.rig)
     car = library[id]
     scene.add(car.rig)
@@ -82,15 +89,17 @@ export async function createScene(canvas) {
   const highlight = post(brightFragment),
     finish = post(postFragment)
   function resize() {
+    frozen = false
     const width = innerWidth,
       height = innerHeight
-    const px = Math.min(devicePixelRatio, 1.6, Math.sqrt(2260000 / (width * height))) * quality
+    const px = Math.min(Math.max(devicePixelRatio, 1.4), 3, Math.sqrt(3200000 / (width * height))) * quality
     const w = Math.max(2, Math.round(width * px)),
       h = Math.max(2, Math.round(height * px))
     camera.aspect = width / height
     renderer.setSize(w, h, false)
     world.setSize(w, h)
-    reflection.setSize(Math.round(w * 0.54), Math.round(h * 0.54))
+    const reflected = Math.min(0.67, Math.sqrt(890000 / (w * h)))
+    reflection.setSize(Math.round(w * reflected), Math.round(h * reflected))
     bloom.setSize(Math.round(w / 4), Math.round(h / 4))
     u.resolution.value.set(w, h)
     u.screen.value.set(w, h)
@@ -134,14 +143,12 @@ export async function createScene(canvas) {
   )
   spray.frustumCulled = false
   scene.add(spray)
-  const prev = v()
   function weather(p, t, amount, menu) {
     const count = Math.floor(drops * amount)
     fall.setDrawRange(0, count * 2)
     const { x, z } = camera.position
-    const vx = clamp((x - prev.x) * 0.63, -0.58, 0.58),
-      vz = clamp((z - prev.z) * 0.63, -0.58, 0.58)
-    prev.copy(camera.position)
+    const vx = Math.sin(p.yaw) * p.v * 0.012,
+      vz = -Math.cos(p.yaw) * p.v * 0.012
     rain.material.opacity = menu ? 0.168 : 0.185
     for (let i = 0; i < count; i++) {
       const k = i * 3,
@@ -165,15 +172,15 @@ export async function createScene(canvas) {
     if (!spray.visible) return
     spray.position.copy(car.rig.position)
     spray.rotation.copy(car.rig.rotation)
-    spray.material.opacity = Math.min(p.v / 90, 0.42) * amount
+    spray.material.opacity = Math.min(p.v / 127, 0.3) * amount
     for (let i = 0; i < sprayCount; i++) {
       const f = (seeds[i] + t * 1.88) % 1
       const side = i % 2 ? 1 : -1
       dustPos.setXYZ(
         i,
         side * (0.87 + f * (seeds[i + 900] - 0.25) * 2),
-        0.1 + f * (1.5 - f) * seeds[i + 600] * Math.min(p.v / 15, 2),
-        1.73 + f * p.v * 0.45
+        0.06 + f * (1.18 - f) * seeds[i + 600] * Math.min(p.v / 11, 2.5),
+        1.73 + f * p.v * 0.38
       )
     }
     dustPos.needsUpdate = true
@@ -191,6 +198,8 @@ export async function createScene(canvas) {
     const menu = mode === 'garage',
       action = mode === 'drive',
       portrait = camera.aspect <= 1
+    if (frozen && !menu && !action) return
+    frozen = !menu && !action
     const roof = cover(p.s),
       speed = Math.abs(p.v),
       place = frame(p.s, p.d)
@@ -214,6 +223,8 @@ export async function createScene(canvas) {
     u.shake.value = p.impact
     u.carPos.value.set(pos.x, pos.z)
     u.heading.value.set(Math.sin(p.yaw), -Math.cos(p.yaw))
+    u.guide.value.set(p.noa ? p.s : -1, p.d, angle(p.yaw - place.yaw), length)
+    u.roadLight.value.set(p.s, roof, p.d)
     const storm = t % 17.9
     const flash =
       rainfall > 0.8
@@ -247,8 +258,13 @@ export async function createScene(canvas) {
       const hood = view === 2,
         low = view === 1
       const heading = hood ? p.yaw : yaw
-      const dist = hood ? -1.17 : (low ? 6.42 : 8.9) + (portrait ? 2.28 : 0) + speed * 0.018
-      offset.set(-Math.sin(heading) * dist, hood ? 1.32 : low ? 1.66 : 2.92, Math.cos(heading) * dist)
+      const dist = hood ? -1.17 : (low ? 6.42 : 8.9) + (portrait ? 2.28 : 0) + speed * 0.018 + (p.noa ? 1 : 0)
+      const height = hood ? 1.68 : low ? 1.66 : p.noa ? 3.95 : 2.92
+      offset.set(-Math.sin(heading) * dist, height, Math.cos(heading) * dist)
+      if (p.noa && !hood) {
+        const pan = low ? -3.5 : Math.sin(p.elapsed * 0.21) * 1.55
+        offset.addScaledVector(v(Math.cos(heading), 0, Math.sin(heading)), pan * (portrait ? 0.72 : 1))
+      }
       goal.copy(pos).add(offset)
       if (!hood) {
         // 甩尾时保持跟车镜头在护栏内。
@@ -261,12 +277,17 @@ export async function createScene(canvas) {
         0.004 * Math.sin(t * 51) * Math.min(1, speed / 30) +
         Math.max(0, p.impact - 0.5) * 0.38 * Math.sin(t * 105)
 
-      look.set(
-        pos.x + Math.sin(heading) * 10,
-        hood ? 1.06 : low ? 0.95 : 0.34,
-        pos.z - Math.cos(heading) * 10
-      )
-      if (!hood) look.lerp(v(ahead.x, 0.66, ahead.z), 0.18)
+      if (p.noa && !hood) {
+        const target = frame(p.s + (low ? 3 : 9), p.d * 0.6)
+        look.set(target.x, low ? 0.99 : 0.48, target.z)
+      } else {
+        look.set(
+          pos.x + Math.sin(heading) * 10,
+          hood ? 1.27 : low ? 0.95 : 0.34,
+          pos.z - Math.cos(heading) * 10
+        )
+        if (!hood) look.lerp(v(ahead.x, 0.66, ahead.z), 0.18)
+      }
       camera.fov = fov + (hood ? 21 : low ? 6 : 0) + Math.min(speed * 0.23, 11)
       camera.position.copy(goal)
     }
@@ -294,8 +315,8 @@ export async function createScene(canvas) {
     renderer.render(finish, flat)
     if (action && ++frames > 15) {
       avg = avg * 0.925 + dt * 0.075
-      if (t - lastQuality > 2.4 && ((avg > 0.031 && quality > 0.62) || (avg < 0.0178 && quality < 1))) {
-        quality = clamp(quality + (avg > 0.031 ? -0.15 : 0.08), 0.62, 1)
+      if (t - lastQuality > 3 && ((avg > 0.038 && quality > 0.7) || (avg < 0.022 && quality < 1))) {
+        quality = clamp(quality + (avg > 0.038 ? -0.1 : 0.08), 0.7, 1)
         lastQuality = t
         resize()
       }

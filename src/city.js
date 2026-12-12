@@ -52,6 +52,29 @@ function billboard(n) {
   return new T.CanvasTexture(c)
 }
 
+function tunnelTile() {
+  const tile = document.createElement('canvas')
+  tile.width = tile.height = 512
+  const ctx = tile.getContext('2d')
+  const wash = ctx.createLinearGradient(0, 0, 0, 512)
+  for (const [position, color] of [
+    [0, '#162136'],
+    [0.12, '#49556a'],
+    [0.34, '#172235'],
+    [0.43, '#a24418'],
+    [0.55, '#1e2230'],
+    [0.82, '#131928'],
+    [1, '#04070f'],
+  ])
+    wash.addColorStop(position, color)
+  ctx.fillStyle = wash
+  ctx.fillRect(0, 0, 512, 512)
+  ctx.fillStyle = '#00071394'
+  for (let i = 0; i < 512; i += 64) ctx.fillRect(0, i, 512, 2)
+  for (let i = 0; i < 512; i += 128) ctx.fillRect(i, 0, 2, 512)
+  return new T.CanvasTexture(tile)
+}
+
 export function city(scene, textures, uniforms) {
   const sky = new T.Mesh(
     new T.SphereGeometry(700, 64, 32),
@@ -173,7 +196,15 @@ export function city(scene, textures, uniforms) {
       lamps.push(point(s, side * 5.42, 8.9))
     }
   }
-  const panel = new T.MeshStandardMaterial({ color: 0x8192a7, metalness: 0.32, roughness: 0.48 })
+  const panel = new T.MeshStandardMaterial({
+    color: 0x444d60,
+    metalness: 0.42,
+    roughness: 0.36,
+    emissive: 0xffffff,
+    emissiveMap: tunnelTile(),
+    emissiveIntensity: 0.28,
+  })
+  const wallLights = []
   const amber = light(2.65, 0.52, 0.055)
   for (let s = tunnel[0]; s < tunnel[1]; s += 5) {
     const mid = s + 2.5,
@@ -193,6 +224,7 @@ export function city(scene, textures, uniforms) {
       block(mid, sign * 1.21, 7.86, 0.09, 0.15, 5.07, steel)
       if (s % 20 === 0) {
         block(mid, sign * 7.4, 4.55, 0.19, 0.23, 1.5, white)
+        wallLights.push(point(mid, sign * 7.27, 4.55))
         block(mid, sign * 7.28, 1.81, 0.41, 1.5, 0.77, black)
         block(mid, sign * 7.04, 1.87, 0.1, 0.96, 0.49, red)
         block(mid, sign * 7.05, 6.28, 0.68, 2.8, 0.32, concrete)
@@ -274,6 +306,7 @@ export function city(scene, textures, uniforms) {
   }
   halos(lamps, 7.4, 0xffb984)
   halos(lamps, 2.5, 0xffdcad)
+  halos(wallLights, 6.4, 0x9ed7ff)
   halos(markers, 5, 0xff190d)
   return road
 }

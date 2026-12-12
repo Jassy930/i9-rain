@@ -4,7 +4,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { cars } from './physics'
 
 const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-export async function loadCar(id, bloom) {
+export async function loadCar(id, { bloom, skyline, wet, roadLight, carPos, heading }) {
   const spec = cars[id],
     rig = new T.Group(),
     body = new T.Group()
@@ -17,7 +17,8 @@ export async function loadCar(id, bloom) {
     lamps = new Set(),
     wheels = [],
     materials = new Set()
-  model.updateMatrixWorld(true)
+  // 轮轴中心需要包含车身离地高度。
+  rig.updateMatrixWorld(true)
   model.traverse((node) => {
     if (node.name.startsWith('Wheel')) (parts[node.name.slice(5, 7)] ??= []).push(node)
     if (!node.isMesh) return
@@ -32,34 +33,61 @@ export async function loadCar(id, bloom) {
     } else if (mat.name === 'HeadStrip') {
       mat.emissiveIntensity = 5
       mat.side = T.DoubleSide
-    } else if (mat.name === 'Pearl') {
-      mat.envMapIntensity = 1.62
+    } else if (mat.name === 'Pearl' || mat.name === 'Tint') {
+      if (mat.name === 'Tint') mat.color.setRGB(0.004, 0.012, 0.019)
+      mat.envMapIntensity = mat.name === 'Tint' ? 0.86 : 1.42
       mat.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, { skyline, wet, roadLight, carPos, heading })
         shader.vertexShader =
-          'varying vec3 localPos;\n' +
+          'varying vec3 localPos, surfacePos;\n' +
           shader.vertexShader.replace(
             '#include <begin_vertex>',
-            '#include <begin_vertex>\nlocalPos=position*vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),length(modelMatrix[2].xyz));'
+            `#include <begin_vertex>
+            localPos=position*vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),length(modelMatrix[2].xyz));
+            surfacePos=(modelMatrix*vec4(position,1.)).xyz;`
           )
         shader.fragmentShader =
-          'varying vec3 localPos;\n' +
-          shader.fragmentShader.replace(
-            '#include <normal_fragment_maps>',
-            `
+          'varying vec3 localPos, surfacePos; uniform sampler2D skyline; uniform float wet; uniform vec2 carPos, heading; uniform vec3 roadLight;\n' +
+          shader.fragmentShader
+            .replace(
+              '#include <normal_fragment_maps>',
+              `
           #include <normal_fragment_maps>
-          vec3 tile=localPos*vec3(81.,68.,81.);
+          vec3 tile=localPos*vec3(55.,48.,55.);
           vec3 cell=floor(tile);
           float seed=fract(sin(dot(mod(cell,111.),vec3(11.1,97.2,46.)))*4523.4);
           vec3 offset=fract(tile)-.5+vec3(.5-seed,seed-.5,.1)*.45;
           float bead=(1.-smoothstep(.075,.24,length(offset)))*smoothstep(.38,1.,seed);
-          normal=normalize(normal+normalize(offset)*bead*.43);
+          bead*=wet*(1.-smoothstep(.34,1.,length(fwidth(tile))));
+          normal=normalize(normal+normalize(offset)*bead*.39);
           roughnessFactor=mix(roughnessFactor,.06,bead);
         `
-          )
+            )
+            .replace(
+              '#include <opaque_fragment>',
+              `
+          vec3 eye=normalize(vViewPosition);
+          vec3 ray=inverseTransformDirection(reflect(-eye,normal),viewMatrix);
+          float facing=1.-clamp(dot(eye,normal),0.,1.);
+          float roof=roadLight.y;
+          vec2 uvSky=vec2(atan(ray.x,-ray.z)/6.283185+.506,clamp(ray.y*.65+.044,.01,.48));
+          vec3 city=texture2D(skyline,uvSky,roughness*8.).rgb;
+          vec3 lights=pow(city,vec3(3.2))*vec3(.39,.61,1.)*(1.-roof);
+          lights*=smoothstep(-.06,.04,ray.y);
+          // 沿反射方向找灯具平面上的交点，让灯光随行驶划过车身。
+          vec3 hit=surfacePos+ray*(mix(8.9,7.62,roof)-surfacePos.y)/max(.08,ray.y);
+          float along=dot(hit.xz-carPos,heading)+roadLight.x;
+          float across=abs(dot(hit.xz-carPos,vec2(-heading.y,heading.x))+roadLight.z);
+          float lamp=abs(mod(along+6.,30.)-15.);
+          vec2 delta=vec2(across-5.42,lamp)/vec2(1.22,.92);
+          float strip=1.-smoothstep(.12,.47,abs(across-4.18));
+          float overhead=mix(exp(-dot(delta,delta)),strip,roof);
+          lights+=vec3(2.5,1.3,.58)*overhead*smoothstep(.15,.6,ray.y);
+          outgoingLight+=lights*(.14+.46*facing*facing)*(1.3-roughness*3.);
+          #include <opaque_fragment>
+          `
+            )
       }
-    } else if (mat.name === 'Tint') {
-      mat.envMapIntensity = 1.4
-      mat.color.setRGB(0.004, 0.012, 0.019)
     } else if (/轮胎|luntai/.test(mat.name)) {
       mat.color.multiplyScalar(0.26)
       mat.roughness = 0.61
@@ -96,7 +124,7 @@ export async function loadCar(id, bloom) {
   function flare(x, y, z, w, h, color, power) {
     const lamp = new T.Sprite(
       new T.SpriteMaterial({
-        map: bloom,
+        map: bloom.value,
         color,
         opacity: power,
         transparent: true,

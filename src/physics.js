@@ -41,8 +41,9 @@ export const weather = [
   { name: '小雨', rain: 0.21, mu: 0.85 },
 ]
 export const step = 1 / 120
-export function spawn(s = 0) {
+export function spawn(s = 0, noa = false) {
   return {
+    noa,
     s,
     d: 0,
     v: 0,
@@ -64,6 +65,31 @@ export function spawn(s = 0) {
   }
 }
 
+const steeringLimit = (speed) => 0.53 / (1 + speed * speed * 0.0125) + 0.009
+
+function cruise(p, car, rain) {
+  const distance = 6 + p.v * 0.3
+  const here = frame(p.s, p.d),
+    aim = frame(p.s + distance)
+  const heading = angle(Math.atan2(aim.x - here.x, here.z - aim.z) - p.yaw)
+  const steer = Math.atan((2 * car.wheelbase * Math.sin(heading)) / distance) / steeringLimit(p.v)
+
+  // 按前方弯道的横向加速度和可用减速距离规划入弯速度。
+  let limit = 25 - 3 * rain.rain
+  for (let ahead = 0; ahead <= 120; ahead += 6) {
+    const curvature = Math.abs(frame(p.s + ahead).k)
+    const curveSpeed2 = (4.2 * rain.mu) / Math.max(curvature, 0.0001)
+    limit = Math.min(limit, Math.sqrt(curveSpeed2 + 3.4 * Math.max(0, ahead - 15)))
+  }
+  const error = limit - p.v
+  return {
+    steer: clamp(steer, -1, 1),
+    gas: clamp(error * 0.24 + 0.045, 0, 0.58),
+    brake: clamp(-error * 0.16, 0, 0.29),
+    hand: false,
+  }
+}
+
 export function drive(p, car, rain, keys) {
   if (p.finished) return
   const dt = step,
@@ -71,7 +97,8 @@ export function drive(p, car, rain, keys) {
     g = 9.81
   const road = frame(p.s),
     speed = Math.abs(p.v)
-  const steerTarget = keys.steer * (0.53 / (1 + speed * speed * 0.0125) + 0.009)
+  if (p.noa) keys = cruise(p, car, rain)
+  const steerTarget = keys.steer * steeringLimit(speed)
   p.steer += (steerTarget - p.steer) * (1 - Math.exp(-dt * (keys.steer ? 6.5 : 10)))
   const direction = keys.gas - keys.brake
   p.braking = direction * p.v < -0.12 || keys.hand
@@ -152,7 +179,10 @@ export function drive(p, car, rain, keys) {
   p.slip = Math.min(1, Math.max(Math.abs(slipF), Math.abs(slipR)) * 6)
   p.elapsed += dt
   if (p.s >= length) {
-    p.s = length
-    p.finished = true
+    if (p.noa) p.s -= length
+    else {
+      p.s = length
+      p.finished = true
+    }
   }
 }
