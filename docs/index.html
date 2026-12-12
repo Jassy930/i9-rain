@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#080e17" />
+    <title>雨夜疾驰 · 理想 i9 / L7 / L9</title>
+    <meta
+      name="description"
+      content="在暴雨中的浦江环线上驾驶理想 i9、L7 或 L9，冲击 3.96 公里单圈最佳用时。"
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='%23cdff47' d='M14 4h9L11 36H2zm14 0h9L25 36h-9z'/%3E%3C/svg%3E"
+    />
+    <link rel="preload" href="./russo.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body data-mode="garage">
+    <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="speaker" viewBox="0 0 24 24">
+        <path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14" />
+      </symbol>
+      <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6" /></symbol>
+      <symbol id="help" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 2.8v.2" />
+      </symbol>
+      <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" /></symbol>
+      <symbol id="shrink" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5" /></symbol>
+      <symbol id="rain" viewBox="0 0 24 24">
+        <path d="M6 14a4 4 0 1 1 .1-8 6.5 6.5 0 0 1 12 1A3.5 3.5 0 0 1 18 14M10 13l-3 6m8-6-4 8m7-5-2 4" />
+      </symbol>
+      <symbol id="flag" viewBox="0 0 24 24">
+        <path d="M3 21 7 4m-.5 2c6-5 10 4 15-1l-2.4 10c-5 4-9-4-15 1" />
+      </symbol>
+      <symbol id="camera" viewBox="0 0 24 24">
+        <path d="M3 7h4l2-3h6l2 3h4v13H3z" />
+        <circle cx="12" cy="13" r="4" />
+      </symbol>
+      <symbol id="reset" viewBox="0 0 24 24"><path d="M5 9a8 8 0 1 1 0 7M4 4v6h6" /></symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4" /></symbol>
+      <symbol id="time" viewBox="0 0 24 24">
+        <circle cx="12" cy="14" r="8" />
+        <path d="M10 2h4m-2 0v4m5 2 2-2m-7 4v4l3 1" />
+      </symbol>
+      <symbol id="trophy" viewBox="0 0 24 24">
+        <path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H3v2q0 5 5 5m9-7h4v2q0 5-5 5m-4 2v5m-5 1h10" />
+      </symbol>
+    </svg>
+    <canvas id="world" aria-label="浦江环线三维驾驶场景"></canvas>
+    <div id="shade"></div>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 56 32" aria-hidden="true">
+          <path d="M0 30 17 2h10L10 30zm15 0L32 2h23l-6 9H35L24 30zm16 0 9-15h10l-9 15z" /></svg
+        ><span>RAIN<span class="light">LINE</span></span>
+      </div>
+      <nav>
+        <button id="sound" class="icon" aria-label="开启声音" title="开启声音">
+          <svg><use href="#muted" /></svg>
+        </button>
+        <button id="assist" class="icon" aria-label="操作说明" title="操作说明">
+          <svg><use href="#help" /></svg>
+        </button>
+        <button id="fullscreen" class="icon" aria-label="全屏" title="全屏">
+          <svg><use href="#expand" /></svg>
+        </button>
+        <button class="icon racing" id="changeView" aria-label="切换视角" title="切换视角 (C)">
+          <svg><use href="#camera" /></svg>
+        </button>
+        <button class="icon racing" id="recover" aria-label="重置车身" title="重置车身 (R)">
+          <svg><use href="#reset" /></svg>
+        </button>
+        <button class="icon racing" id="pauseGame" aria-label="暂停" title="暂停 (Esc)">
+          <svg><use href="#pause" /></svg>
+        </button>
+      </nav>
+    </header>
+    <main class="garage">
+      <div class="eyebrow"><i></i>SHANGHAI &nbsp;/&nbsp; TIME TRIAL</div>
+      <h1>雨夜疾驰</h1>
+      <div class="details">
+        <span>浦江环线</span><b></b><span>3.96 km</span><b></b><span>单圈计时赛</span>
+      </div>
+      <div class="choose">
+        <div class="label"><span>选择车辆</span><em id="variant">理想 i9</em></div>
+        <div class="models" role="group" aria-label="选择车辆">
+          <button data-car="i9" aria-pressed="true">i9</button>
+          <button data-car="l7" aria-pressed="false">L7</button>
+          <button data-car="l9" aria-pressed="false">L9</button>
+        </div>
+        <div class="weather">
+          <svg><use href="#rain" /></svg><span>雨量</span>
+          <div role="group" aria-label="选择雨量">
+            <button data-rain="2" aria-pressed="false">小雨</button>
+            <button data-rain="1" aria-pressed="false">中雨</button>
+            <button data-rain="0" aria-pressed="true">暴雨</button>
+          </div>
+        </div>
+        <button id="start" class="primary" disabled>
+          <svg viewBox="0 0 28 24" aria-hidden="true">
+            <path
+              stroke="none"
+              fill="currentColor"
+              d="M5 1h2L3 23H1zm4 1h5l-1 5H8zm10 0h5l-1 5h-5zM13 7h5l-1 5h-5zm10 0h5l-1 5h-5zM7 12h5l-1 5H6zm10 0h5l-1 5h-5z"
+            /></svg
+          ><span id="startText">正在加载</span><kbd>Enter</kbd>
+        </button>
+        <div class="record">
+          <svg><use href="#trophy" /></svg>最佳成绩 <strong id="best">--:--.---</strong>
+        </div>
+      </div>
+    </main>
+    <div class="orbit garage">
+      <svg viewBox="0 0 32 22">
+        <path d="M26 5c3 1 5 3 5 5 0 4-7 6-15 6S1 14 1 10c0-2 2-4 5-5M13 12l4 4-4 4" />
+        <path stroke-width="3" d="M10 6h12" /></svg
+      >拖动车辆旋转视角
+    </div>
+    <section id="hud" class="racing">
+      <div class="timer">
+        <div>
+          <svg><use href="#time" /></svg><output id="clock">00:00.000</output>
+        </div>
+        <span id="progress"></span><strong id="penalty"></strong>
+      </div>
+      <div class="trackline"><div id="done"></div></div>
+      <div id="notice" role="status"></div>
+      <div class="map">
+        <canvas id="map" width="400" height="400" aria-label="赛道地图"></canvas><span id="remaining"></span>
+      </div>
+      <div class="dial">
+        <div class="speed"><span id="gear">D</span><output id="speed">0</output><span>km/h</span></div>
+        <div class="meter"><div id="power"></div></div>
+        <div class="info"><span id="driver"></span><span id="traction"></span></div>
+      </div>
+      <div id="hints">
+        <span><kbd>W</kbd> 加速</span><span><kbd>S</kbd> 制动</span><span><kbd>A</kbd> <kbd>D</kbd> 转向</span
+        ><span><kbd>空格</kbd> 手刹</span><span><kbd>C</kbd> 视角</span>
+      </div>
+      <div class="touch">
+        <div>
+          <button data-key="KeyA" aria-label="左转">
+            <svg viewBox="0 0 28 28"><path d="M20 4 9 14l11 10" /></svg></button
+          ><button data-key="KeyD" aria-label="右转">
+            <svg viewBox="0 0 28 28"><path d="m8 4 11 10L8 24" /></svg>
+          </button>
+        </div>
+        <div>
+          <button data-key="Space">手刹</button><button data-key="KeyS">刹车</button
+          ><button data-key="KeyW">加速</button>
+        </div>
+      </div>
+    </section>
+    <dialog id="panel">
+      <div class="eyebrow"><i></i><span id="state"></span></div>
+      <h2 id="heading"></h2>
+      <div id="how">
+        <p>沿浦江环线跑完一圈，争取最快用时。撞击护栏罚 2 秒，重置车身罚 3 秒。雨越大，制动距离越长。</p>
+        <dl>
+          <dt>加速 / 制动，停稳后倒车</dt>
+          <dd>W / S</dd>
+          <dt>左转 / 右转</dt>
+          <dd>A / D</dd>
+          <dt>手刹</dt>
+          <dd>空格</dd>
+          <dt>切换视角 / 重置车身</dt>
+          <dd>C / R</dd>
+          <dt>暂停或继续</dt>
+          <dd>Esc</dd>
+        </dl>
+        <p>也支持方向键和屏幕触控。成绩仅保存在当前浏览器。</p>
+      </div>
+      <p id="summary"></p>
+      <button class="primary" id="resume"></button>
+      <button class="secondary" id="again">重新计时</button>
+      <button class="secondary" id="back">返回车库</button>
+    </dialog>
+    <noscript>请启用 JavaScript 运行游戏。</noscript>
+    <script type="module" src="./game.js"></script>
+  </body>
+</html>

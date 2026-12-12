@@ -1,0 +1,11 @@
+{
+  "name": "i9-rain",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/game.js --outdir docs --minify"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  }
+}
